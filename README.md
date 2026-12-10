@@ -1,17 +1,108 @@
 # face-raiders-pc
 
-An experimental project to run **Face Raiders** (Nintendo 3DS) natively on
-**Windows 11** (target device: ROG Xbox Ally X) in **16:9**, using static recompilation.
+**Face Raiders** (Nintendo 3DS) running natively on **Windows 11**, using static
+recompilation. Built and tested on a ROG Xbox Ally X.
 
-- **Start here:** [GUIDE.md](GUIDE.md), a step-by-step, beginner-friendly walkthrough.
-- Why these tools: [docs/RESEARCH.md](docs/RESEARCH.md)
-- Camera / gyroscope / microphone on Windows: [docs/SERVICE_STUBS.md](docs/SERVICE_STUBS.md)
+> ## 🎮 BRING YOUR OWN GAME
+>
+> **This repo contains no game files, and it never will.** No ROMs, no CIAs, no
+> `code.bin`, no generated code, no compiled game libraries.
+>
+> You need your **own** decrypted Face Raiders, dumped from **your own** 3DS.
+> The steps are in [GUIDE.md](GUIDE.md). Please don't ask for game files, and don't
+> upload them anywhere, including issues and pull requests.
 
-**Toolchain:** [fearkov/3dsrecomp](https://github.com/fearkov/3dsrecomp) (recompiler) +
-[fearkov/zakuro](https://github.com/fearkov/zakuro) (runtime), plus our own SDL2
-service stubs in `stubs/`.
+## What works
 
-**Status:** project template only. Face Raiders has not been booted yet.
+- **Boots and plays** at full speed, recompiled ahead of time with
+  [fearkov/3dsrecomp](https://github.com/fearkov/3dsrecomp) and run on a patched
+  [fearkov/zakuro](https://github.com/fearkov/zakuro).
+- **Real 16:9 widescreen.** The game draws a wider scene instead of a stretched one.
+  Menus and the HUD keep their shape.
+- **Aiming with the right stick** in place of turning the console.
+- **Aiming by moving the handheld itself** on PCs with a built-in gyroscope (like the
+  ROG Ally X), using Windows' own motion sensors.
+- **Bottom screen picture-in-picture:** click the right stick to show the touch screen
+  small in the lower right corner, and click again to hide it.
+- **Upscaling:** draws the 3D at up to 8x the 3DS's resolution. The setup script
+  picks 5x, which suits a 1080p screen.
+- **Separate invert switches** for the stick and the gyro, left/right and up/down.
 
-**No game files are included, and none may be added.** Bring your own dump from
-your own console. Generated code and builds from it must not be shared either.
+## Quick start
+
+1. Install the tools, then dump and decrypt Face Raiders from your own 3DS
+   ([GUIDE.md](GUIDE.md), Phases 1–3). Put it in `dumps\`.
+2. Build Zakuro with this repo's patch:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\build-zakuro.ps1
+   ```
+
+3. Recompile your game:
+
+   ```powershell
+   cargo install --git https://github.com/fearkov/3dsrecomp --locked recomp3ds
+   3dsrecomp build dumps\faceraiders.cia
+   ```
+
+4. One-time setup, with Zakuro closed:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\setup-face-raiders.ps1
+   ```
+
+5. Play:
+
+   ```powershell
+   zakuro\target\release\zakuro.exe dumps\faceraiders.cia
+   ```
+
+## Controls
+
+| Input | Does |
+|---|---|
+| Right stick | Aim (look around) |
+| Moving the handheld | Aim, on PCs with a gyroscope |
+| Right stick click | Show or hide the bottom screen in the corner |
+| Touch screen or mouse | The 3DS touch screen (in the corner picture, or with F10) |
+| F7 | Flip the aiming directions (shown in the window title) |
+| F9 / F10 | Change the screen layout / swap to the bottom screen |
+| F11 | Full screen |
+
+Aiming speed, gyro sensitivity and the invert switches are under
+**Settings → Controls → Aiming**. Resolution and widescreen are under **Settings → Graphics**.
+
+## What's in here
+
+```
+GUIDE.md                     step-by-step guide, written for beginners
+zakuro-patch/                our changes to Zakuro, as a patch (Zakuro is MIT licensed)
+scripts/build-zakuro.ps1     downloads Zakuro, applies the patch and builds it
+scripts/setup-face-raiders.ps1  save data and settings Face Raiders needs
+scripts/check-setup.ps1      checks the tools are installed
+dumps/                       put YOUR game here (Git ignores everything in it)
+docs/                        research notes
+stubs/, overrides/           earlier experiments, not needed to play
+```
+
+## The Zakuro patch
+
+Built against Zakuro **v0.2.33**:
+
+- **Saves:** the old `CreateSystemSaveData` call, and the DSi photo and sound archives
+  Face Raiders opens.
+- **Motion:** a gyroscope and accelerometer laid out like a real 3DS, with sensible
+  calibration. Right stick aiming, and a Windows gyroscope reader for handhelds.
+- **Widescreen:** on the top screen, a 3D projection is told apart from a flat 2D one
+  and widened to match a wider top screen.
+- **Bottom screen picture-in-picture** on the right stick's click.
+
+## Credits
+
+- [fearkov/3dsrecomp](https://github.com/fearkov/3dsrecomp) and
+  [fearkov/zakuro](https://github.com/fearkov/zakuro) (MIT), which do the heavy lifting.
+  Zakuro's license is in `zakuro-patch/LICENSE-zakuro.txt`.
+- [Azahar](https://github.com/azahar-emu/azahar), used as the reference for how the
+  3DS motion sensors report.
+- Face Raiders is © Nintendo. This project is unofficial, and isn't affiliated with or
+  endorsed by Nintendo.

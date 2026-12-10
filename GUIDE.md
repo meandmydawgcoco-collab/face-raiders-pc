@@ -9,17 +9,13 @@ in 16:9 widescreen, using **static recompilation**.
 
 ---
 
-## Read this first: honest expectations
+## Read this first: what to expect
 
-- **This is an experiment, not a recipe that's known to work.** No public project
-  lists Face Raiders as tested. The tools are work in progress, built for retail
-  games like Pokémon and Zelda. Face Raiders is a **built-in system app**, so it
-  might boot first try, or it might need real fixes.
-- **Face Raiders is hard to port**, because it's built entirely around the camera
-  and motion sensors. Luckily, the runtime we're using already has those (see Phase 6).
-- **True widescreen is the hardest step.** Getting the game running in its original
-  shape (with black bars at the sides) comes first. Phase 8 explains three widescreen
-  options, from easy to hard.
+- **It works.** Face Raiders boots and plays at full speed in real 16:9 on a
+  ROG Xbox Ally X. That needs a **patched Zakuro**, which this repo builds for you (Phase 4).
+  The stock Zakuro release crashes at boot.
+- **BRING YOUR OWN GAME.** You need your own decrypted copy, dumped from your own 3DS (Phase 3).
+- The tools are still work in progress, so expect the odd rough edge.
 - You can ask Claude (or another assistant) for help at any step. Paste the exact
   error message, and mention which phase and step you're on.
 
@@ -55,7 +51,7 @@ hear?" (`mic:u`). On PC, something else has to answer those questions. That's th
 |---|---|
 | **fearkov/3dsrecomp** | The recompiler. Turns Face Raiders' ARM code into C, then into a library |
 | **fearkov/zakuro** | The runtime. Loads that library, draws graphics, plays sound, and answers camera/motion/mic requests |
-| **This repo** | Our notes, our patches ("overrides"), and our PC service stubs |
+| **This repo** | The Zakuro patch Face Raiders needs, scripts to build and set it up, and notes |
 
 ---
 
@@ -157,12 +153,11 @@ The last line opens the folder in VS Code. Here's what's inside:
 ```
 GUIDE.md               ← you are here
 README.md              short project summary
-docs/RESEARCH.md       which recompilers exist and why we picked ours
-docs/SERVICE_STUBS.md  plan for camera / gyro / mic on Windows
-stubs/                 C code for those PC replacements (SDL2), plus a self-test
-overrides/             our hand-written fixes for the game's code (e.g. widescreen)
+zakuro-patch/          our changes to Zakuro (widescreen, aiming, saves)
+scripts/               build Zakuro, set up Face Raiders, check your tools
 dumps/                 put YOUR game dump here (Git ignores it, so it never uploads)
-scripts/               helper scripts
+docs/                  research notes
+stubs/, overrides/     earlier experiments, not needed to play
 ```
 
 ---
@@ -192,32 +187,33 @@ You'll need a 3DS with custom firmware, which lets you run the dumping tool **Go
 
 ---
 
-## Phase 4: First test, no recompiling yet
+## Phase 4: Build the patched Zakuro
 
-Before recompiling anything, check whether the runtime can run the game at all.
-That tells us right away which parts are a problem.
+The stock Zakuro release stops at boot with Face Raiders: the game asks for save data
+and a DSi photo folder that stock Zakuro doesn't handle. This repo's patch fixes that,
+and adds aiming, widescreen and the other extras.
 
-1. Download the latest **Windows** release of Zakuro from
-   https://github.com/fearkov/zakuro/releases and unzip it (for example to `C:\Tools\zakuro`).
-2. Run Zakuro, then open `dumps\faceraiders.cia` (or `.cxi`/`.3ds`) from its menu,
-   or from PowerShell:
+1. From PowerShell, in this repo's folder, run:
 
    ```powershell
-   C:\Tools\zakuro\zakuro.exe dumps\faceraiders.cia
+   powershell -ExecutionPolicy Bypass -File scripts\build-zakuro.ps1
    ```
 
-3. It'll be **slow**, because it's interpreting, not recompiled. That's expected.
-   Note what happens: the title screen? The camera prompt? A crash?
-4. **Keep the log.** Zakuro writes messages about which services the game calls.
-   Look for lines mentioning `cam`, `mic`, `hid`, or "unimplemented". Copy them into a
-   new file, `docs/notes-phase4.md`. This is how we learn whether Face Raiders uses the
-   microphone, and which camera commands it needs.
+   It downloads Zakuro v0.2.33 into a `zakuro\` folder, applies `zakuro-patch\face-raiders.patch`,
+   and builds it. The first build takes several minutes. When it's done, it prints
+   where `zakuro.exe` is: `zakuro\target\release\zakuro.exe`.
+2. Run Zakuro once and close it, so it creates its settings. Then run the one-time setup:
 
-**Result:**
-- **It reaches gameplay (even slowly):** great, go to Phase 5.
-- **It crashes or hangs:** save the log and ask for help. This is a runtime problem,
-  and recompiling won't fix it. Zakuro's maintainer takes bug reports on their Discord,
-  linked from the 3dsrecomp README.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\setup-face-raiders.ps1
+   ```
+
+   It creates a piece of shared save data a real 3DS already has (without it the game
+   stops with error `0xC8A04554`). It also gives Face Raiders its own settings: top
+   screen only, 16:9 and 5x resolution.
+
+**If it crashes:** Zakuro writes a log to `%APPDATA%\zakuro\zakuro.log`. Copy the
+lines near the end and ask for help.
 
 ---
 
@@ -247,7 +243,13 @@ This downloads and builds 3dsrecomp. It takes a few minutes. The program it inst
 
 ### 5.3 Run it
 
-Open the game in Zakuro again, the same way as in Phase 4. It should now run at full speed.
+Open the game:
+
+```powershell
+zakuro\target\release\zakuro.exe dumps\faceraiders.cia
+```
+
+It should run at full speed.
 Anything that wasn't recompiled still runs through the interpreter, so it keeps working,
 just slower.
 
@@ -306,9 +308,9 @@ If it ends with **`ALL CHECKS PASSED`**, your C toolchain and SDL2 work.
 
 - **Camera:** as far as we know, the Ally X has no built-in webcam. Plug in a
   USB webcam, or use a still photo for the "take a picture of a face" step.
-- **Gyro:** the built-in controls show up as an Xbox-style controller, and Windows
-  doesn't pass gyro data through that. Expect to aim with the **right stick** on
-  the handheld. A **DualSense or Switch Pro controller** over Bluetooth gives real gyro aiming.
+- **Gyro:** the patched Zakuro reads the Ally X's own motion sensor through Windows,
+  so you can aim by moving the handheld. It's on by default. Turn it off, or change
+  its sensitivity, under *Settings → Controls → Aiming*. The **right stick** aims too.
 - **Microphone:** the Ally X has built-in mics. Allow access in
   *Settings → Privacy & security → Microphone*.
 
@@ -319,10 +321,17 @@ If it ends with **`ALL CHECKS PASSED`**, your C toolchain and SDL2 work.
 The 3DS has **two screens**: the top one is 400×240 (in 3D) and the bottom one is
 320×240 (touch). Your Ally X has one 1920×1080 screen.
 
-- In Zakuro, open the game's **Settings** and set the **screen layout** (for example
-  "top screen large, bottom small") and the **resolution** (higher = sharper).
+- The setup script shows **only the top screen**, in 16:9. **Click the right stick**
+  to show the bottom (touch) screen small in the lower right corner, and click again to hide it.
+  You can touch it there with the Ally X's touchscreen or the mouse.
+- **F9** changes the screen layout and **F10** swaps to the bottom screen.
+- **Resolution** (*Settings → Graphics*, or the game's own settings) draws the 3D
+  sharper, up to 8x. The setup script picks 5x, which suits a 1080p screen.
+  Lower it if the game stutters.
+- **Aiming:** *Settings → Controls → Aiming* has the stick speed, the gyro on/off switch
+  and sensitivity, and **"Turn the other way"** checkboxes for each direction.
+  **F7** cycles through flipped directions too (shown in the window title).
 - 3D (stereoscopic) is turned off. You'll see one eye's view.
-- The touchscreen maps to the Ally X's touchscreen or the mouse.
 
 ---
 
@@ -339,7 +348,19 @@ that shows only the top screen, scaled to fit. Zero risk.
 Stretch the 5:3 picture to 16:9. Everything looks about 7% wider. Many people don't notice.
 Use it if Zakuro's layout options offer it.
 
-### Option C: Real widescreen (hard, the actual goal)
+### Option C: Real widescreen (done, and on by default)
+
+**The patched Zakuro does this for you.** With the top screen set to 16:9, it spots
+the game's 3D camera lens (its projection) on its way to the graphics chip and widens it,
+so you see more of the room at the sides. Menus and the HUD use a flat 2D projection, so
+they're left alone. To turn it off, untick **"Draw the 3D wider to fill a wide top
+screen"** in *Settings → Graphics*.
+
+The rest of this section is how you'd do it by changing the game's own code instead.
+We tried that first. The 400×240 numbers in Face Raiders' code turned out to be the
+HUD's, not the 3D camera's.
+
+#### By hand, in the game's code
 Make the game **render a wider view**, so you see more of the world instead of stretching it.
 This needs a change to the game's own code, because the game builds its 3D "camera
 lens" (the **projection matrix**) using the 5:3 shape.
@@ -403,8 +424,11 @@ If `git status` ever shows a `.3ds`, `.cia`, `.cxi`, `.bin`, `.dll`, `.so` or an
 | Cargo errors about `link.exe` | Install the Visual Studio C++ build tools (`winget install Microsoft.VisualStudio.2022.BuildTools`, then choose "Desktop development with C++") |
 | Zakuro says the ROM is encrypted | Redo Phase 3 and make sure the dump is **decrypted** |
 | Game boots but the camera is black | Check *Settings → Privacy & security → Camera*. Try another webcam or a still image |
-| Aiming doesn't move | Gyro probably isn't reaching the game. Use the right stick, or connect a DualSense |
-| Aiming goes the wrong way | Axis sign problem. See the `TODO(verify)` in `stubs/src/hle_hid_motion_sdl.c`, or Zakuro's motion settings |
+| Game stops at boot with `0xC8A04554` | Run `scripts\setup-face-raiders.ps1` (Phase 4) with Zakuro closed |
+| Game stops at boot with `0xE0C04702` or "unimplemented" | You're on the stock Zakuro. Use the patched one from Phase 4 |
+| Aiming doesn't move | Check *Settings → Controls → Aiming*: the gyro switch, sensitivity and stick speed |
+| Aiming goes the wrong way | Tick that direction's **"Turn the other way"** box in *Settings → Controls → Aiming* |
+| The picture is stretched | Check the top screen shape is 16:9 and **"Draw the 3D wider"** is ticked in *Settings → Graphics* |
 | Anything else | Copy the **whole** error text and ask for help, saying which phase you're on |
 
 ## Where things come from

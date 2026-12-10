@@ -1,0 +1,30 @@
+/*
+ * widescreen.c — 16:9 projection override for Face Raiders (PLAN, NOT WORKING YET)
+ *
+ * Steps (GUIDE.md, Phase 8, Option C):
+ *   1. Use Ghidra and `3dsrecomp analyze` to find the function that builds
+ *      the 3D projection matrix. Look for uses of the float 5/3 (bytes
+ *      55 55 D5 3F) or 3/5 (9A 99 19 3F, because the 3DS top screen is sideways).
+ *   2. Put that function's address in place of 0x00000000 below.
+ *   3. Rename this file to widescreen.c and rebuild with
+ *      `3dsrecomp build dumps\faceraiders.cia --overrides overrides`.
+ */
+#include "overrides.h"
+
+#define FR_PROJECTION_FUNC 0x00000000u /* TODO: find the real address */
+
+/* 16:9 instead of 5:3. Use 9.0f/16.0f if the game uses the sideways (3/5) form. */
+#define WIDE_ASPECT (16.0f / 9.0f)
+
+RECOMP_OVERRIDE(FR_PROJECTION_FUNC) {
+    /*
+     * TODO: once we know which register or stack slot holds the aspect
+     * ratio argument, overwrite it here, e.g. if it's a float in r1:
+     *
+     *   float a = WIDE_ASPECT; uint32_t bits; memcpy(&bits, &a, 4);
+     *   ctx->r[1] = bits;
+     *
+     * then run the game's own version with the new value:
+     */
+    TAIL_CALL(RECOMP_ORIGINAL(FR_PROJECTION_FUNC));
+}

@@ -1,0 +1,37 @@
+# ---- NEVER commit game data or anything generated from it ----
+dumps/*
+!dumps/README.md
+*.3ds
+*.cci
+*.cxi
+*.cia
+*.app
+*.bin
+*.ips
+*.bps
+*.sav
+romfs/
+exefs/
+# keys / console-unique files
+boot9*.bin
+aes_keys.txt
+seeddb.bin
+# recompiler output (contains translated game code)
+faceraiders-port/
+*-port/
+generated/
+*.so
+*.dll
+*.dylib
+
+# ---- build folders ----
+build/
+target/
+*.exe
+*.o
+*.obj
+
+# ---- editor / OS clutter ----
+.vscode/
+.DS_Store
+Thumbs.db

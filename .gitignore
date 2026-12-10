@@ -27,6 +27,8 @@ generated/
 # ---- build folders ----
 # Zakuro as scripts/build-zakuro.ps1 downloads and builds it
 zakuro/
+# release zips, built locally and uploaded to GitHub Releases
+dist/
 *.log
 build/
 target/

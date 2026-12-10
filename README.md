@@ -28,6 +28,13 @@ recompilation. Built and tested on a ROG Xbox Ally X.
   picks 5x, which suits a 1080p screen.
 - **Separate invert switches** for the stick and the gyro, left/right and up/down.
 
+## Download
+
+A ready-built Windows `zakuro.exe` with the patch is on the
+[Releases page](https://github.com/meandmydawgcoco-collab/face-raiders-pc/releases).
+You still need your own game, and you still recompile it yourself (steps 1, 3 and 4
+below). With the download, you can skip step 2.
+
 ## Quick start
 
 1. Install the tools, then dump and decrypt Face Raiders from your own 3DS
@@ -106,3 +113,9 @@ Built against Zakuro **v0.2.33**:
   3DS motion sensors report.
 - Face Raiders is © Nintendo. This project is unofficial, and isn't affiliated with or
   endorsed by Nintendo.
+
+## License
+
+[MIT](LICENSE): you're free to use, change and share this project's code, including
+in your own projects, as long as you keep the copyright and license notice, which
+credits this project. That covers this repo's own work only, not Face Raiders itself.

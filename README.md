@@ -28,12 +28,21 @@ recompilation. Built and tested on a ROG Xbox Ally X.
   picks 5x, which suits a 1080p screen.
 - **Separate invert switches** for the stick and the gyro, left/right and up/down.
 
-## Download
+## Download (one click)
 
-A ready-built Windows `zakuro.exe` with the patch is on the
-[Releases page](https://github.com/meandmydawgcoco-collab/face-raiders-pc/releases).
-You still need your own game, and you still recompile it yourself (steps 1, 3 and 4
-below). With the download, you can skip step 2.
+1. Get the latest zip from the
+   [Releases page](https://github.com/meandmydawgcoco-collab/face-raiders-pc/releases)
+   and unzip it anywhere.
+2. Double-click **Play Face Raiders.exe** and pick your **decrypted** Face Raiders
+   (`.cia`, `.3ds`, `.cci` or `.cxi`), dumped from your own 3DS. You can also drag the
+   file onto the exe.
+3. The first time, it recompiles your game, which takes about 5 to 10 minutes. If the
+   free C compiler it needs (gcc, from MSYS2) isn't installed, it offers to install it
+   for you. After that it remembers your game, and every later click goes straight to playing.
+
+The zip has the launcher, the patched `zakuro.exe` and
+[3dsrecomp](https://github.com/fearkov/3dsrecomp), but nothing from the game.
+To build everything yourself instead, follow the quick start below.
 
 ## Quick start
 
@@ -87,6 +96,7 @@ zakuro-patch/                our changes to Zakuro, as a patch (Zakuro is MIT li
 scripts/build-zakuro.ps1     downloads Zakuro, applies the patch and builds it
 scripts/setup-face-raiders.ps1  save data and settings Face Raiders needs
 scripts/check-setup.ps1      checks the tools are installed
+launcher/                    source of Play Face Raiders.exe, the one-click launcher
 dumps/                       put YOUR game here (Git ignores everything in it)
 docs/                        research notes
 stubs/, overrides/           earlier experiments, not needed to play

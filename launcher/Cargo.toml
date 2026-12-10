@@ -1,0 +1,17 @@
+[package]
+name = "face-raiders-launcher"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "One click: recompile your own Face Raiders once, then play it in the patched Zakuro"
+
+[[bin]]
+name = "PlayFaceRaiders"
+path = "src/main.rs"
+
+[dependencies]
+rfd = { version = "0.15", default-features = false }
+
+[profile.release]
+opt-level = "s"
+strip = true

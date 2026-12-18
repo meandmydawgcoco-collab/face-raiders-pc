@@ -1285,7 +1285,7 @@ index 0000000..11eab9a
 +    }
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..4ad02eb 100644
+index 301e984..3f6f804 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
 @@ -3,6 +3,9 @@
@@ -1298,15 +1298,26 @@ index 301e984..4ad02eb 100644
  mod cli;
  mod gamepad;
  mod gui;
-@@ -122,6 +125,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -21,7 +24,7 @@ use std::path::{Path, PathBuf};
+ use std::time::{Duration, Instant};
+ 
+ use winit::application::ApplicationHandler;
+-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
++use winit::event::{ElementState, KeyEvent, MouseButton, Touch, TouchPhase, WindowEvent};
+ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+ use winit::keyboard::{KeyCode, PhysicalKey};
+ use winit::window::{Fullscreen, Window, WindowId};
+@@ -121,7 +124,9 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+         window: None,
          audio: None,
          mouse_down: false,
++        finger: None,
          tilting_from: None,
 +        device_gyro: None,
          cursor: (0.0, 0.0),
          last_title_update: Instant::now(),
          next_frame: Instant::now(),
-@@ -143,6 +147,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -143,6 +148,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          dlp_own: None,
          wireless_reboot: None,
          maximized_before_full_screen: false,
@@ -1314,7 +1325,7 @@ index 301e984..4ad02eb 100644
          resize_after_full_screen: false,
      };
  
-@@ -394,6 +399,8 @@ struct App {
+@@ -394,6 +400,8 @@ struct App {
      settings: Settings,
      /// the settings in force, what the running game has of its own over the general ones, which is all there is w/o a game
      active: Settings,
@@ -1323,7 +1334,16 @@ index 301e984..4ad02eb 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -467,6 +474,8 @@ struct App {
+@@ -425,6 +433,8 @@ struct App {
+     top_shape: settings::TopShape,
+     /// the left button is down, and where the pointer is, in window pixels
+     mouse_down: bool,
++    /// the finger touching a touch screen, the screen's own id for it
++    finger: Option<u64>,
+     /// where the pointer was when the right button went down, it tilts the console while held
+     tilting_from: Option<(f32, f32)>,
+     cursor: (f32, f32),
+@@ -467,6 +477,8 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -1332,7 +1352,7 @@ index 301e984..4ad02eb 100644
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -547,7 +556,7 @@ impl ApplicationHandler for App {
+@@ -547,7 +559,7 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -1341,7 +1361,37 @@ index 301e984..4ad02eb 100644
                  backend.set_orientation(self.orientation.screen_orientation());
                  backend.set_top_width(self.active.top_shape.width());
                  backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
-@@ -701,9 +710,11 @@ impl App {
+@@ -614,6 +626,29 @@ impl ApplicationHandler for App {
+                 self.touch();
+                 self.tilt();
+             }
++            // a finger on a touch screen touches the bottom screen like the left button does, the first finger down counts
++            WindowEvent::Touch(Touch { phase, location, id, .. }) => {
++                let position = (location.x as f32, location.y as f32);
++                match phase {
++                    TouchPhase::Started if self.finger.is_none() => {
++                        self.finger = Some(id);
++                        self.cursor = position;
++                        self.mouse_down = !self.pointer_taken(consumed);
++                        self.touch();
++                    }
++                    TouchPhase::Moved if self.finger == Some(id) => {
++                        self.cursor = position;
++                        self.touch();
++                    }
++                    TouchPhase::Ended | TouchPhase::Cancelled if self.finger == Some(id) => {
++                        self.finger = None;
++                        self.cursor = position;
++                        self.mouse_down = false;
++                        self.touch();
++                    }
++                    _ => {}
++                }
++            }
+             WindowEvent::RedrawRequested => self.step(event_loop),
+             _ => {}
+         }
+@@ -701,9 +736,11 @@ impl App {
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
          self.active = self.settings.for_game(program_id);
@@ -1353,7 +1403,7 @@ index 301e984..4ad02eb 100644
          }
          self.apply_layout();
          started
-@@ -810,6 +821,7 @@ impl App {
+@@ -810,6 +847,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -1361,7 +1411,7 @@ index 301e984..4ad02eb 100644
          self.apply_layout();
      }
  
-@@ -822,6 +834,7 @@ impl App {
+@@ -822,6 +860,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -1369,7 +1419,7 @@ index 301e984..4ad02eb 100644
          self.apply_layout();
      }
  
-@@ -863,6 +876,10 @@ impl App {
+@@ -863,6 +902,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -1380,7 +1430,7 @@ index 301e984..4ad02eb 100644
                  _ => {}
              }
          }
-@@ -888,6 +905,13 @@ impl App {
+@@ -888,6 +931,13 @@ impl App {
                      *bound = button;
                  }
                  self.apply_settings();
@@ -1394,7 +1444,7 @@ index 301e984..4ad02eb 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +919,15 @@ impl App {
+@@ -895,6 +945,15 @@ impl App {
          }
      }
  
@@ -1410,7 +1460,7 @@ index 301e984..4ad02eb 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +937,7 @@ impl App {
+@@ -904,7 +963,7 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -1419,7 +1469,7 @@ index 301e984..4ad02eb 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -969,6 +1002,7 @@ impl App {
+@@ -969,6 +1028,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -1427,7 +1477,7 @@ index 301e984..4ad02eb 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,6 +1070,12 @@ impl App {
+@@ -1036,6 +1096,12 @@ impl App {
          }
      }
  
@@ -1440,7 +1490,7 @@ index 301e984..4ad02eb 100644
      /// puts the screens' arrangement and the window scale to use, sizing the window to them
      fn apply_layout(&mut self) {
          if let Some(backend) = &mut self.backend {
-@@ -1049,8 +1089,9 @@ impl App {
+@@ -1049,8 +1115,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -1451,7 +1501,7 @@ index 301e984..4ad02eb 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1353,9 +1394,9 @@ impl App {
+@@ -1353,9 +1420,9 @@ impl App {
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
          let playing = self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
@@ -1463,7 +1513,7 @@ index 301e984..4ad02eb 100644
          let pad = self.focused || !self.options.focus_pad;
          let fast = playing && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
          if fast {
-@@ -1424,7 +1465,12 @@ impl App {
+@@ -1424,7 +1491,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -1477,7 +1527,7 @@ index 301e984..4ad02eb 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1444,13 +1490,41 @@ impl App {
+@@ -1444,13 +1516,41 @@ impl App {
      /// runs one frame of the game
      fn emulate(&mut self) {
          let Some(game) = &mut self.game else { return };

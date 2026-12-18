@@ -142,3 +142,7 @@ Built against Zakuro **v0.2.33**:
 [MIT](LICENSE): you're free to use, change and share this project's code, including
 in your own projects, as long as you keep the copyright and license notice, which
 credits this project. That covers this repo's own work only, not Face Raiders itself.
+
+## Request a feature
+
+Is there something you'd like to see? [Open an issue](https://github.com/meandmydawgcoco-collab/face-raiders-pc/issues/new) and describe it. Feature requests are shared across all of these game ports, and we'll try to add them to every game, not just this one.

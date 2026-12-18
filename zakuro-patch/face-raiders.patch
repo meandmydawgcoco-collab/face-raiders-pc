@@ -75,7 +75,7 @@ index 0e0f752..69216f5 100644
          0x084C => {
              let archive_id = buffer.get(&mut system.memory, 1);
 diff --git a/crates/zakuro-core/src/services/hid.rs b/crates/zakuro-core/src/services/hid.rs
-index 3dba1ab..9af8859 100644
+index 3dba1ab..01bca59 100644
 --- a/crates/zakuro-core/src/services/hid.rs
 +++ b/crates/zakuro-core/src/services/hid.rs
 @@ -1,6 +1,7 @@
@@ -86,7 +86,7 @@ index 3dba1ab..9af8859 100644
  use crate::kernel::ipc::{CommandBuffer, Descriptor, Header};
  use crate::kernel::object::{KObject, SharedMemory};
  use crate::kernel::sync::ResetType;
-@@ -23,8 +24,25 @@ const ONE_G: f32 = 512.0;
+@@ -23,8 +24,28 @@ const ONE_G: f32 = 512.0;
  /// what the gyroscope reads for one degree a second, what
  /// GetGyroscopeLowRawToDpsCoefficient tells titles
  const GYROSCOPE_PER_DPS: f32 = 14.375;
@@ -100,11 +100,14 @@ index 3dba1ab..9af8859 100644
 +pub struct Aim {
 +    pub stick_speed: f32,
 +    pub device_turn: [f32; 2],
++    /// the left stick's lean, added to the C stick's when it aims too, x and y from -1 to 1
++    pub left_lean: [f32; 2],
 +}
 +
 +pub const DEFAULT_STICK_SPEED: f32 = 270.0;
 +
-+pub static AIM: std::sync::Mutex<Aim> = std::sync::Mutex::new(Aim { stick_speed: DEFAULT_STICK_SPEED, device_turn: [0.0; 2] });
++pub static AIM: std::sync::Mutex<Aim> =
++    std::sync::Mutex::new(Aim { stick_speed: DEFAULT_STICK_SPEED, device_turn: [0.0; 2], left_lean: [0.0; 2] });
 +/// how far up or down the C stick can point the console, short of straight up or down
 +const LOOK_PITCH_LIMIT: f32 = 1.3;
 +/// a little lean on the stick that doesn't turn anything, so a worn stick doesn't drift the view
@@ -112,7 +115,7 @@ index 3dba1ab..9af8859 100644
  
  bitflags::bitflags! {
      /// button bits exactly like the hardware reports them
-@@ -95,6 +113,15 @@ pub struct HidState {
+@@ -95,6 +116,15 @@ pub struct HidState {
      pub reset_ticks: [(u64, u64); 4],
      /// how the console was turned a frame ago, for how fast it turns
      pub orientation: Option<Quaternion>,
@@ -128,7 +131,7 @@ index 3dba1ab..9af8859 100644
      pub input: InputState,
  }
  
-@@ -133,9 +160,13 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
+@@ -133,9 +163,13 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
              buffer.reply(&mut system.memory, 0x0015, &[(14.375f32).to_bits()]);
              true
          }
@@ -144,7 +147,7 @@ index 3dba1ab..9af8859 100644
              true
          }
          // GetSoundVolume
-@@ -307,23 +338,64 @@ pub fn update(system: &mut System, input: InputState) {
+@@ -307,23 +341,65 @@ pub fn update(system: &mut System, input: InputState) {
      }
  
      // the sensors report the tilt and how fast it changes, tracked whether they're on or not, titles that turn one on wait for its event
@@ -153,7 +156,7 @@ index 3dba1ab..9af8859 100644
 +    // (or a handheld's gyro mapped onto it) can aim. titles that use motion don't read the C stick for anything else
 +    let hid = &mut system.services.hid;
 +    if hid.gyroscope_users > 0 || hid.accelerometer_users > 0 {
-+        let aim = AIM.lock().map(|aim| *aim).unwrap_or(Aim { stick_speed: DEFAULT_STICK_SPEED, device_turn: [0.0; 2] });
++        let aim = AIM.lock().map(|aim| *aim).unwrap_or(Aim { stick_speed: DEFAULT_STICK_SPEED, device_turn: [0.0; 2], left_lean: [0.0; 2] });
 +        // a curve, so a little lean aims finely and a full one turns fast
 +        let lean = |v: f32| {
 +            let v = if v.abs() < LOOK_DEADZONE { 0.0 } else { v.clamp(-1.0, 1.0) };
@@ -166,8 +169,9 @@ index 3dba1ab..9af8859 100644
 +        let flip = |value: f32, bit: u8| if signs & bit == 0 { value } else { -value };
 +        // the stick's left and right run the other way from the handheld's own turning, which the player
 +        // confirmed against Face Raiders on an ROG Ally X w/ the default mode
-+        let turn = flip(-lean(input.c_stick_x) * speed + aim.device_turn[0], 1);
-+        let up = flip(lean(input.c_stick_y) * speed + aim.device_turn[1], 2);
++        let [stick_x, stick_y] = aim_lean([input.c_stick_x, input.c_stick_y], aim.left_lean);
++        let turn = flip(-lean(stick_x) * speed + aim.device_turn[0], 1);
++        let up = flip(lean(stick_y) * speed + aim.device_turn[1], 2);
 +        hid.look[0] = (hid.look[0] + turn * dt) % std::f32::consts::TAU;
 +        hid.look[1] = (hid.look[1] + up * dt).clamp(-LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT);
 +    }
@@ -220,7 +224,7 @@ index 3dba1ab..9af8859 100644
          if let Some(&event) = objects.get(3) {
              system.kernel.signal_event(event);
          }
-@@ -356,14 +428,17 @@ fn rotate(q: Quaternion, [x, y, z]: [f32; 3]) -> [f32; 3] {
+@@ -356,14 +432,17 @@ fn rotate(q: Quaternion, [x, y, z]: [f32; 3]) -> [f32; 3] {
  /// gravity in g and how fast it turns in degrees a second, both the console's way round
  /// the console turns about the axis across the tilt's direction and lies upright w/ gravity down its y axis,
  /// like Citra's motion emulation, which titles were tried w/
@@ -240,7 +244,7 @@ index 3dba1ab..9af8859 100644
      let previous = hid.orientation.replace(q).unwrap_or(q);
      let inverse = inverse(q);
      let gravity = rotate(inverse, [0.0, -1.0, 0.0]);
-@@ -375,11 +450,46 @@ fn motion(hid: &mut HidState, [x, y]: [f32; 2]) -> ([f32; 3], [f32; 3]) {
+@@ -375,11 +454,52 @@ fn motion(hid: &mut HidState, [x, y]: [f32; 2]) -> ([f32; 3], [f32; 3]) {
      (gravity, rate)
  }
  
@@ -250,6 +254,12 @@ index 3dba1ab..9af8859 100644
 +pub static GYROSCOPE_SIGNS: AtomicU8 = AtomicU8::new(1);
 +
 +/// steps to the next of the four ways the controls can turn the console, and names it
++/// either stick aims, the one leant on more each way, so both held the same way don't turn twice as fast
++fn aim_lean(c_stick: [f32; 2], left: [f32; 2]) -> [f32; 2] {
++    let most = |a: f32, b: f32| if a.abs() >= b.abs() { a } else { b };
++    [most(c_stick[0], left[0]), most(c_stick[1], left[1])]
++}
++
 +pub fn cycle_gyroscope_signs() -> String {
 +    let next = (GYROSCOPE_SIGNS.load(Ordering::Relaxed) + 1) % 4;
 +    GYROSCOPE_SIGNS.store(next, Ordering::Relaxed);
@@ -290,7 +300,7 @@ index 3dba1ab..9af8859 100644
              put16(system, at + i as u32 * 2, *value as u16);
          }
      }
-@@ -397,7 +507,7 @@ mod tests {
+@@ -397,7 +517,7 @@ mod tests {
      #[test]
      fn untilted_the_console_reads_upright_and_still() {
          let mut hid = HidState::default();
@@ -299,7 +309,7 @@ index 3dba1ab..9af8859 100644
          assert!(close(gravity, [0.0, -1.0, 0.0]));
          assert!(close(rate, [0.0, 0.0, 0.0]));
      }
-@@ -407,13 +517,13 @@ mod tests {
+@@ -407,13 +527,13 @@ mod tests {
      fn a_tilt_moves_gravity_and_holding_it_stops_the_turning() {
          let quarter = std::f32::consts::FRAC_PI_2;
          let mut hid = HidState::default();
@@ -317,7 +327,7 @@ index 3dba1ab..9af8859 100644
          assert!(close(gravity, [0.0, 0.0, -1.0]) || close(gravity, [0.0, 0.0, 1.0]), "{gravity:?}");
      }
  
-@@ -421,12 +531,32 @@ mod tests {
+@@ -421,12 +541,41 @@ mod tests {
      #[test]
      fn tilting_turns_as_fast_as_the_tilt_changes() {
          let mut hid = HidState::default();
@@ -345,6 +355,15 @@ index 3dba1ab..9af8859 100644
 +        assert!(rate[0].abs() < 1e-2 && rate[2].abs() < 1e-2, "{rate:?}");
 +    }
 +
++    /// the left stick aims on its own, and w/ the C stick the one leant on more wins, never the two added up
++    #[test]
++    fn the_left_stick_aims_too() {
++        assert_eq!(aim_lean([0.0, 0.0], [0.8, -0.3]), [0.8, -0.3]);
++        assert_eq!(aim_lean([0.5, 0.0], [0.0, 0.0]), [0.5, 0.0]);
++        assert_eq!(aim_lean([1.0, 0.2], [1.0, -0.6]), [1.0, -0.6]);
++        assert_eq!(aim_lean([-0.9, 0.0], [0.4, 0.0]), [-0.9, 0.0]);
++    }
++
 +    /// the raw readings are in the sensor chip's own axes, the rings in the console's
 +    #[test]
 +    fn the_raw_readings_are_in_the_chips_axes() {
@@ -352,6 +371,207 @@ index 3dba1ab..9af8859 100644
 +        assert_eq!(gyroscope_raw([1, 2, 3]), [1, 3, -2]);
 +    }
  }
+diff --git a/crates/zakuro-core/src/services/shared_font.rs b/crates/zakuro-core/src/services/shared_font.rs
+index 31f8fad..0778b70 100644
+--- a/crates/zakuro-core/src/services/shared_font.rs
++++ b/crates/zakuro-core/src/services/shared_font.rs
+@@ -58,11 +58,157 @@ struct Face {
+ /// builds the font block, laid out to be mapped at base
+ pub fn build(base: u32) -> Vec<u8> {
+     match host_face() {
+-        Some(face) => write(base, face),
+-        None => write(base, &bitmap_face()),
++        Some(face) => write(base, &with_icons(face)),
++        None => write(base, &with_icons(&bitmap_face())),
+     }
+ }
+ 
++/// the console font's button and arrow icons, in the private use area where titles write them ("Press \u{E073} to go
++/// to the HOME Menu"), drawn here, plain shapes the title tints like the rest of its text. w/o them they show as "?"
++/// the codes are 3dbrew's System Font table
++fn icons(face: &Face) -> Vec<Glyph> {
++    let size = CELL_WIDTH as usize;
++    // the icons sit on the text's line: centered a bit over the baseline, about a capital letter's height and more
++    let (cx, cy, radius) = (11.0f32, face.baseline as f32 - 8.0, 9.5f32);
++    // a shape's coverage of a pixel, sampled 4 by 4, as the cell's 0 to 15
++    let draw = |inside: &dyn Fn(f32, f32) -> bool| {
++        let mut alpha = vec![0u8; size * size].into_boxed_slice();
++        for y in 0..size {
++            for x in 0..size {
++                let hits = (0..16).filter(|i| inside(x as f32 + (i % 4) as f32 / 4.0 + 0.125, y as f32 + (i / 4) as f32 / 4.0 + 0.125)).count();
++                alpha[y * size + x] = (hits as u8 * 15 + 8) / 16;
++            }
++        }
++        alpha
++    };
++    // a letter of the face, centered on the icon, for cutting out of it
++    let letter = |character: char| -> Box<[u8]> {
++        let mut out = vec![0u8; size * size].into_boxed_slice();
++        let Some(glyph) = face.glyphs.iter().find(|glyph| glyph.code == character as u16) else { return out };
++        let lit: Vec<(usize, usize)> = (0..size * size).filter(|&i| glyph.alpha[i] > 0).map(|i| (i % size, i / size)).collect();
++        let (Some(left), Some(right), Some(top), Some(bottom)) = (
++            lit.iter().map(|p| p.0).min(),
++            lit.iter().map(|p| p.0).max(),
++            lit.iter().map(|p| p.1).min(),
++            lit.iter().map(|p| p.1).max(),
++        ) else {
++            return out;
++        };
++        // a smaller letter would read better, the face's own is near the icon's size: it's shrunk to 3/4
++        let (width, height) = ((right - left + 1) as f32, (bottom - top + 1) as f32);
++        let scale = (13.0 / height).min(1.0);
++        for y in 0..size {
++            for x in 0..size {
++                let sx = left as f32 + width / 2.0 + (x as f32 + 0.5 - cx) / scale;
++                let sy = top as f32 + height / 2.0 + (y as f32 + 0.5 - cy) / scale;
++                if sx >= 0.0 && sy >= 0.0 && (sx as usize) < size && (sy as usize) < size {
++                    out[y * size + x] = glyph.alpha[sy as usize * size + sx as usize];
++                }
++            }
++        }
++        out
++    };
++    let cut = |mut shape: Box<[u8]>, character: char| {
++        let letter = letter(character);
++        for (pixel, cut) in shape.iter_mut().zip(letter.iter()) {
++            *pixel = pixel.saturating_sub(*cut);
++        }
++        shape
++    };
++    let circle = move |x: f32, y: f32| (x - cx).powi(2) + (y - cy).powi(2) <= radius * radius;
++    let pill = move |x: f32, y: f32| {
++        // L and R: a rounded bar, wider than tall
++        let (hw, hh) = (radius + 1.0, radius - 2.5);
++        let dx = ((x - cx).abs() - (hw - hh)).max(0.0);
++        dx * dx + (y - cy).powi(2) <= hh * hh
++    };
++    let arm = 3.2;
++    let plus = move |x: f32, y: f32| {
++        let (dx, dy) = ((x - cx).abs(), (y - cy).abs());
++        (dx <= arm && dy <= radius) || (dy <= arm && dx <= radius)
++    };
++    // the D-pad w/ one way pressed: the plus faint, that arm solid
++    let pad = |way: (f32, f32)| {
++        let faint = draw(&plus);
++        let solid = draw(&move |x: f32, y: f32| {
++            let (dx, dy) = (x - cx, y - cy);
++            plus(x, y) && dx * way.0 + dy * way.1 > arm
++        });
++        faint.iter().zip(solid.iter()).map(|(&f, &s)| s.max(f * 2 / 5)).collect::<Box<[u8]>>()
++    };
++    // an arrow pointing (dx, dy): a triangle head and a shaft
++    let arrow = |dx: f32, dy: f32| {
++        draw(&move |x: f32, y: f32| {
++            let (u, v) = ((x - cx) * dx + (y - cy) * dy, -(x - cx) * dy + (y - cy) * dx);
++            let head = u >= 0.0 && u <= radius && v.abs() <= (radius - u) * 0.9;
++            let shaft = u >= -radius && u < 0.5 && v.abs() <= 2.2;
++            head || shaft
++        })
++    };
++    let home = draw(&move |x: f32, y: f32| {
++        // a house: the roof a triangle, the walls a box, a door cut in them
++        let (dx, dy) = (x - cx, y - cy);
++        let roof = dy >= -radius && dy <= -1.0 && dx.abs() <= (dy + radius) * 1.1;
++        let walls = dy > -1.5 && dy <= radius && dx.abs() <= radius - 3.0;
++        let door = dy > 3.0 && dx.abs() <= 1.8;
++        (roof || walls) && !door
++    });
++    let back = draw(&move |x: f32, y: f32| {
++        // a U-turn arrow pointing left: a half ring on the right, a head at the top left
++        let (dx, dy) = (x - cx, y - cy);
++        let ring = dx >= 0.0 && { let r = (dx * dx + (dy - 1.5).powi(2)).sqrt(); r >= 4.0 && r <= 7.0 };
++        let bar = dx < 0.5 && dx > -3.0 && ((dy - 1.5 + 5.5).abs() <= 1.5 || (dy - 1.5 - 5.5).abs() <= 1.5);
++        let head = dx <= -2.0 && dx >= -8.0 && (dy + 4.0).abs() <= (dx + 8.0) * 0.75;
++        ring || bar || head
++    });
++    let stick = draw(&move |x: f32, y: f32| {
++        let r = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
++        (r <= radius && r >= radius - 1.8) || r <= radius - 4.0
++    });
++    let boxed_x = |negative: bool| {
++        draw(&move |x: f32, y: f32| {
++            let (dx, dy) = (x - cx, y - cy);
++            let inside = dx.abs() <= radius - 0.5 && dy.abs() <= radius - 0.5;
++            let frame = inside && (dx.abs() >= radius - 2.3 || dy.abs() >= radius - 2.3);
++            let cross = dx.abs() <= radius - 4.0 && dy.abs() <= radius - 4.0 && ((dx - dy).abs() <= 1.6 || (dx + dy).abs() <= 1.6);
++            if negative { inside && !cross } else { frame || cross }
++        })
++    };
++    let shapes: Vec<(u16, Box<[u8]>)> = vec![
++        (0xE000, cut(draw(&circle), 'A')),
++        (0xE001, cut(draw(&circle), 'B')),
++        (0xE002, cut(draw(&circle), 'X')),
++        (0xE003, cut(draw(&circle), 'Y')),
++        (0xE004, cut(draw(&pill), 'L')),
++        (0xE005, cut(draw(&pill), 'R')),
++        (0xE006, draw(&plus)),
++        (0xE019, arrow(1.0, 0.0)),
++        (0xE01A, arrow(-1.0, 0.0)),
++        (0xE01B, arrow(0.0, -1.0)),
++        (0xE01C, arrow(0.0, 1.0)),
++        (0xE070, boxed_x(false)),
++        (0xE071, boxed_x(true)),
++        (0xE072, back),
++        (0xE073, home),
++        (0xE077, stick),
++        (0xE079, pad((0.0, -1.0))),
++        (0xE07A, pad((0.0, 1.0))),
++        (0xE07B, pad((-1.0, 0.0))),
++        (0xE07C, pad((1.0, 0.0))),
++        (0xE07D, draw(&move |x: f32, y: f32| plus(x, y) && (y - cy).abs() > arm || plus(x, y) && (x - cx).abs() <= arm)),
++        (0xE07E, draw(&move |x: f32, y: f32| plus(x, y) && (x - cx).abs() > arm || plus(x, y) && (y - cy).abs() <= arm)),
++    ];
++    shapes.into_iter().map(|(code, alpha)| Glyph { code, alpha, left: 0, width: CELL_WIDTH - 1, advance: CELL_WIDTH }).collect()
++}
++
++/// a face w/ the icons added among its chars, which stay in char order
++fn with_icons(face: &Face) -> Face {
++    let mut glyphs: Vec<Glyph> = face.glyphs.iter().filter(|glyph| !(0xE000..0xE080).contains(&glyph.code)).cloned().collect();
++    glyphs.extend(icons(face));
++    glyphs.sort_by_key(|glyph| glyph.code);
++    Face { glyphs, baseline: face.baseline, advance: face.advance }
++}
++
+ /// the font block for face, laid out to be mapped at base
+ fn write(base: u32, face: &Face) -> Vec<u8> {
+     let glyphs = &face.glyphs;
+@@ -624,6 +770,36 @@ mod tests {
+         }
+     }
+ 
++    /// the button icons titles write in the private use area have glyphs, w/ the button's letter cut out of A's
++    #[test]
++    fn the_button_icons_are_drawn() {
++        let face = with_icons(&bitmap_face());
++        let font = write(BASE, &face);
++        let lit = |code: u16| {
++            let glyph = glyph_of(&font, code).unwrap_or_else(|| panic!("no glyph for {code:04X}"));
++            (0..CELL_HEIGHT as u16).flat_map(|y| (0..CELL_WIDTH as u16).map(move |x| (x, y))).filter(|&(x, y)| pixel(&font, glyph, x, y) > 7).count()
++        };
++        for code in [0xE000, 0xE001, 0xE004, 0xE006, 0xE019, 0xE072, 0xE073, 0xE077, 0xE079] {
++            // the D-pad w/ a way pressed has only that arm solid
++            let least = if code == 0xE079 { 30 } else { 60 };
++            assert!(lit(code) > least, "{code:04X} has {} pixels drawn", lit(code));
++        }
++        if std::env::var_os("ZAKURO_SHOW_ICONS").is_some() {
++            let face = with_icons(host_face().unwrap_or(&bitmap_face()));
++            for glyph in face.glyphs.iter().filter(|glyph| (0xE000..0xE080).contains(&glyph.code)) {
++                println!("{:04X}", glyph.code);
++                for row in glyph.alpha.chunks(CELL_WIDTH as usize) {
++                    println!("{}", row.iter().map(|&a| [' ', '.', ':', '#'][(a as usize + 3) / 5 % 4]).collect::<String>());
++                }
++            }
++        }
++        // A's circle has its letter cut out, so it has fewer pixels than a whole circle
++        let whole = (0..CELL_HEIGHT as u16 * CELL_WIDTH as u16).count();
++        assert!(lit(0xE000) < whole / 2);
++        // the plain chars are still where they were
++        assert!(glyph_of(&font, u16::from(b'A')).is_some() && glyph_of(&font, 0xE00F).is_none());
++    }
++
+     /// w/ a Japanese font on the host, kana, kanji and the alphabet all have glyphs w/ something drawn,
+     /// and the block stays as small as the console's
+     #[test]
 diff --git a/crates/zakuro-gpu/src/backend/mod.rs b/crates/zakuro-gpu/src/backend/mod.rs
 index b60cb43..88272e6 100644
 --- a/crates/zakuro-gpu/src/backend/mod.rs
@@ -592,73 +812,244 @@ index 0000000..b447eaa
 +    }
 +}
 diff --git a/crates/zakuro/Cargo.toml b/crates/zakuro/Cargo.toml
-index d03c9ab..f7e663f 100644
+index d03c9ab..10477bb 100644
 --- a/crates/zakuro/Cargo.toml
 +++ b/crates/zakuro/Cargo.toml
-@@ -44,6 +44,8 @@ nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l
+@@ -44,6 +44,10 @@ nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l
  
  [target.'cfg(windows)'.dependencies]
  nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
 +# the handheld's own gyroscope, through Windows' sensors
 +windows = { version = "0.62", features = ["Devices_Sensors", "Foundation"] }
++# PlayStation 4 and 5 controllers' gyroscopes, read from their reports alongside gilrs, w/ the pure Rust backend
++hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
  
  [target.'cfg(target_os = "macos")'.dependencies]
  # the Switch's Pro Controller read from its own reports, opened shared w/ the system, which puts it in a mode gilrs reads wrong
+diff --git a/crates/zakuro/src/controller_gyro.rs b/crates/zakuro/src/controller_gyro.rs
+new file mode 100644
+index 0000000..83cb7ec
+--- /dev/null
++++ b/crates/zakuro/src/controller_gyro.rs
+@@ -0,0 +1,146 @@
++//! a PlayStation 4 or 5 controller's gyroscope, turning the console for games that aim by it
++//!
++//! the controllers keep working as gilrs reads them, this only reads their reports too, for the gyroscope and
++//! accelerometer gilrs leaves out. USB and Bluetooth both, the full Bluetooth reports asked for the way SDL does,
++//! by reading the calibration feature report once
++
++use crate::gyro_feel::Feel;
++
++const SONY: u16 = 0x054C;
++/// the DualShock 4's two versions and its wireless adapter
++const DUALSHOCK_4: [u16; 3] = [0x05C4, 0x09CC, 0x0BA0];
++/// the DualSense and DualSense Edge
++const DUALSENSE: [u16; 2] = [0x0CE6, 0x0DF2];
++/// what the gyroscope reads for one degree a second, and the accelerometer for one g, on both
++const PER_DPS: f64 = 16.0;
++const PER_G: f64 = 8192.0;
++
++/// what a report says: the turn in degrees a second and gravity in g, both about the controller's x (to the right),
++/// y (up out of its face) and z (toward the player), gravity pointing down. none for a report w/o them
++pub fn parse(report: &[u8], dualsense: bool) -> Option<([f64; 3], [f64; 3])> {
++    // where the report's data starts after its id (and Bluetooth's extra bytes), and where the gyroscope is in it
++    let start = match (report.first()?, dualsense) {
++        (0x01, _) if report.len() >= 64 => 1,
++        (0x11, false) if report.len() >= 78 => 3,
++        (0x31, true) if report.len() >= 78 => 2,
++        _ => return None,
++    };
++    let gyro = start + if dualsense { 15 } else { 12 };
++    let word = |at: usize| i16::from_le_bytes([report[at], report[at + 1]]) as f64;
++    let rate = [0, 1, 2].map(|i| word(gyro + i * 2) / PER_DPS);
++    // the accelerometer reads what holds it up, the other way from gravity
++    let gravity = [0, 1, 2].map(|i| -word(gyro + 6 + i * 2) / PER_G);
++    Some((rate, gravity))
++}
++
++/// starts looking for controllers, true when it can (on Windows)
++#[cfg(windows)]
++pub fn start(sums: super::device_gyro::Sums) -> bool {
++    std::thread::Builder::new()
++        .name("controller gyroscopes".into())
++        .spawn(move || {
++            let Ok(mut api) = hidapi::HidApi::new() else {
++                log::warn!("the controllers can't be looked at for gyroscopes");
++                return;
++            };
++            let open = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::<String>::new()));
++            loop {
++                let _ = api.refresh_devices();
++                for info in api.device_list() {
++                    let product = info.product_id();
++                    let dualsense = DUALSENSE.contains(&product);
++                    if info.vendor_id() != SONY || !(dualsense || DUALSHOCK_4.contains(&product)) {
++                        continue;
++                    }
++                    let path = info.path().to_string_lossy().into_owned();
++                    if !open.lock().map_or(false, |mut open| open.insert(path.clone())) {
++                        continue;
++                    }
++                    let Ok(device) = api.open_path(info.path()) else {
++                        open.lock().map(|mut open| open.remove(&path)).ok();
++                        continue;
++                    };
++                    let (sums, open) = (sums.clone(), open.clone());
++                    let _ = std::thread::Builder::new().name("controller gyroscope".into()).spawn(move || {
++                        read(device, dualsense, &sums);
++                        open.lock().map(|mut open| open.remove(&path)).ok();
++                    });
++                }
++                std::thread::sleep(std::time::Duration::from_secs(2));
++            }
++        })
++        .is_ok()
++}
++
++#[cfg(not(windows))]
++pub fn start(_sums: super::device_gyro::Sums) -> bool {
++    false
++}
++
++/// reads a controller till it's gone
++#[cfg(windows)]
++fn read(device: hidapi::HidDevice, dualsense: bool, sums: &super::device_gyro::Sums) {
++    // the calibration feature report: over Bluetooth, reading it is what makes the controller send its full reports
++    let mut feature = [0u8; 64];
++    feature[0] = if dualsense { 0x05 } else { 0x02 };
++    let _ = device.get_feature_report(&mut feature);
++    let mut feel = Feel::default();
++    let mut last = std::time::Instant::now();
++    let mut said = false;
++    let mut buffer = [0u8; 128];
++    loop {
++        let length = match device.read_timeout(&mut buffer, 1000) {
++            Ok(length) => length,
++            Err(_) => return,
++        };
++        let Some((rate, gravity)) = parse(&buffer[..length], dualsense) else { continue };
++        if !said {
++            said = true;
++            log::info!("aiming with a {} controller's gyroscope", if dualsense { "PlayStation 5" } else { "PlayStation 4" });
++        }
++        let now = std::time::Instant::now();
++        let dt = now.duration_since(last).as_secs_f64().min(0.1);
++        last = now;
++        super::device_gyro::add(sums, feel.step(super::device_gyro::turn(rate, Some(gravity)), dt));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// a report w/ the gyroscope and accelerometer words put where they go
++    fn report(id: u8, length: usize, gyro_at: usize, gyro: [i16; 3], accel: [i16; 3]) -> Vec<u8> {
++        let mut bytes = vec![0u8; length];
++        bytes[0] = id;
++        for (i, v) in gyro.iter().chain(accel.iter()).enumerate() {
++            bytes[gyro_at + i * 2..gyro_at + i * 2 + 2].copy_from_slice(&v.to_le_bytes());
++        }
++        bytes
++    }
++
++    #[test]
++    fn reports_read_over_usb_and_bluetooth() {
++        // lying flat, turning at 90 degrees a second round its up axis
++        let (gyro, accel) = ([0, 1440, 0], [0, 8192, 0]);
++        for (bytes, dualsense) in [
++            (report(0x01, 64, 13, gyro, accel), false),
++            (report(0x11, 78, 15, gyro, accel), false),
++            (report(0x01, 64, 16, gyro, accel), true),
++            (report(0x31, 78, 17, gyro, accel), true),
++        ] {
++            let (rate, gravity) = parse(&bytes, dualsense).unwrap();
++            assert_eq!((rate, gravity), ([0.0, 90.0, 0.0], [0.0, -1.0, 0.0]), "{:02X} {dualsense}", bytes[0]);
++        }
++        // Bluetooth's short reports have no gyroscope
++        assert!(parse(&[0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0], false).is_none());
++    }
++
++    /// flat on the table, a turn round its up axis is a turn, the same way round as the handheld's
++    #[test]
++    fn flat_a_turn_round_up_turns() {
++        let (rate, gravity) = parse(&report(0x01, 64, 13, [0, 1440, 0], [0, 8192, 0]), false).unwrap();
++        let [right, up] = super::super::device_gyro::turn(rate, Some(gravity));
++        assert_eq!((right, up), (-90.0, 0.0));
++    }
++}
 diff --git a/crates/zakuro/src/device_gyro.rs b/crates/zakuro/src/device_gyro.rs
 new file mode 100644
-index 0000000..55dde36
+index 0000000..221defa
 --- /dev/null
 +++ b/crates/zakuro/src/device_gyro.rs
-@@ -0,0 +1,155 @@
-+//! the computer's own gyroscope, a handheld PC's like the ROG Ally's, turning the console for games that aim by it
+@@ -0,0 +1,178 @@
++//! the gyroscopes that turn the console for games that aim by it: the computer's own, a handheld PC's like the
++//! ROG Ally's, and a PlayStation 4 or 5 controller's
 +//!
-+//! read through Windows' sensors on a thread of its own, which averages what it reads between frames so a quick
-+//! flick isn't missed. the turn is taken round the way gravity points, so it's a turn however the handheld's held
++//! each is read on a thread of its own, which averages what it reads between frames so a quick flick isn't missed.
++//! the turn is taken round the way gravity points, so it's a turn however the handheld or controller's held, and
++//! goes thru gyro_feel (drift learnt and taken off, slow turns eased in, small shakes smoothed)
 +
 +use std::sync::{Arc, Mutex};
 +
-+/// turning slower than this, in degrees a second, is the sensor's own drift and reads as still.
-+/// an ROG Ally X's reads about 0.06 to 0.18 lying still, so just above that
-+const STILL: f64 = 0.2;
++use crate::gyro_feel::Feel;
 +
-+/// what the thread has added up since the last frame took it: right and up in degrees a second, and how many readings
-+type Sums = Arc<Mutex<([f64; 2], u32)>>;
++/// what a thread has added up since the last frame took it: right and up in degrees a second, and how many readings
++pub(crate) type Sums = Arc<Mutex<([f64; 2], u32)>>;
 +
 +pub struct DeviceGyro {
-+    sums: Option<Sums>,
++    /// the computer's own, and the controllers'
++    sources: Vec<Sums>,
++}
++
++/// adds a reading, already felt, to what a frame takes
++pub(crate) fn add(sums: &Sums, [right, up]: [f64; 2]) {
++    if let Ok(mut sums) = sums.lock() {
++        sums.0[0] += right;
++        sums.0[1] += up;
++        sums.1 += 1;
++    }
 +}
 +
 +impl DeviceGyro {
-+    /// starts reading the gyroscope, or says once there's none and reads as still from then on
++    /// starts reading the gyroscopes, saying once which there are
 +    pub fn open() -> DeviceGyro {
-+        let sums: Sums = Arc::new(Mutex::new(([0.0; 2], 0)));
-+        match imp::start(sums.clone()) {
++        let mut sources = Vec::new();
++        let handheld: Sums = Arc::new(Mutex::new(([0.0; 2], 0)));
++        match imp::start(handheld.clone()) {
 +            Ok(()) => {
 +                log::info!("aiming with the computer's gyroscope");
-+                DeviceGyro { sums: Some(sums) }
++                sources.push(handheld);
 +            }
-+            Err(why) => {
-+                log::warn!("no gyroscope to aim with, {why}");
-+                DeviceGyro { sums: None }
-+            }
++            Err(why) => log::info!("the computer has no gyroscope to aim with, {why}"),
 +        }
++        let controllers: Sums = Arc::new(Mutex::new(([0.0; 2], 0)));
++        if crate::controller_gyro::start(controllers.clone()) {
++            sources.push(controllers);
++        }
++        DeviceGyro { sources }
 +    }
 +
-+    /// how fast the computer's turned right and up since the last call, in radians a second
-+    pub fn take_turn(&mut self) -> [f32; 2] {
-+        let Some(sums) = &self.sums else { return [0.0; 2] };
-+        let Ok(mut sums) = sums.lock() else { return [0.0; 2] };
-+        let ([right, up], count) = std::mem::take(&mut *sums);
-+        if count == 0 {
-+            return [0.0; 2];
++    /// how fast the gyroscopes have turned right and up since the last call, in radians a second, all added.
++    /// paused (the left stick's click held), nothing: the player moves their hands back w/o the view following
++    pub fn take_turn(&mut self, paused: bool) -> [f32; 2] {
++        let mut turn = [0.0f32; 2];
++        for sums in &self.sources {
++            let Ok(mut sums) = sums.lock() else { continue };
++            let ([right, up], count) = std::mem::take(&mut *sums);
++            if count > 0 && !paused {
++                turn[0] += (right / count as f64).to_radians() as f32;
++                turn[1] += (up / count as f64).to_radians() as f32;
++            }
 +        }
-+        [(right / count as f64).to_radians() as f32, (up / count as f64).to_radians() as f32]
++        turn
 +    }
 +}
 +
 +/// right and up from a reading in degrees a second, about the device's x (across the screen), y (up it) and
 +/// z (out of it), w/ gravity as the accelerometer has it, in g, pointing down
-+fn turn(rate: [f64; 3], gravity: Option<[f64; 3]>) -> [f64; 2] {
++pub(crate) fn turn(rate: [f64; 3], gravity: Option<[f64; 3]>) -> [f64; 2] {
 +    // upright's opposite gravity, or up the screen when there's no accelerometer
 +    let up = gravity
 +        .map(|[x, y, z]| [-x, -y, -z])
@@ -669,13 +1060,12 @@ index 0000000..55dde36
 +        .unwrap_or([0.0, 1.0, 0.0]);
 +    // the turn round upright and the tip across the screen, the signs as Face Raiders on an ROG Ally X wants them
 +    let round = rate[0] * up[0] + rate[1] * up[1] + rate[2] * up[2];
-+    let still = |v: f64| if v.abs() < STILL { 0.0 } else { v };
-+    [-still(round), -still(rate[0])]
++    [-round, -rate[0]]
 +}
 +
 +#[cfg(windows)]
 +mod imp {
-+    use super::{turn, Sums};
++    use super::{add, turn, Feel, Sums};
 +    use windows::Devices::Sensors::{Accelerometer, Gyrometer};
 +
 +    pub fn start(sums: Sums) -> Result<(), String> {
@@ -698,6 +1088,8 @@ index 0000000..55dde36
 +                }
 +                let _ = ready.send(Ok(()));
 +                let mut moved = false;
++                let mut feel = Feel::default();
++                let mut last = std::time::Instant::now();
 +                loop {
 +                    if let Ok(reading) = gyro.GetCurrentReading() {
 +                        let rate = [
@@ -709,17 +1101,17 @@ index 0000000..55dde36
 +                            Some([reading.AccelerationX().ok()?, reading.AccelerationY().ok()?, reading.AccelerationZ().ok()?])
 +                        });
 +                        let [right, up] = turn(rate, gravity);
-+                        if !moved && (right != 0.0 || up != 0.0) {
++                        let now = std::time::Instant::now();
++                        let dt = now.duration_since(last).as_secs_f64().min(0.1);
++                        last = now;
++                        let [right, up] = feel.step([right, up], dt);
++                        if !moved && (right.abs() > 1.0 || up.abs() > 1.0) {
 +                            moved = true;
 +                            log::info!(
 +                                "the gyroscope sees the handheld turn, {right:.1} right and {up:.1} up a second, from {rate:.1?} w/ gravity {gravity:.2?}"
 +                            );
 +                        }
-+                        if let Ok(mut sums) = sums.lock() {
-+                            sums.0[0] += right;
-+                            sums.0[1] += up;
-+                            sums.1 += 1;
-+                        }
++                        add(&sums, [right, up]);
 +                    }
 +                    std::thread::sleep(std::time::Duration::from_millis(5));
 +                }
@@ -759,25 +1151,154 @@ index 0000000..55dde36
 +        assert!((right + 90.0).abs() < 1e-6, "{right}");
 +    }
 +
-+    /// a sensor's drift doesn't turn anything
++    /// a sensor's drift doesn't turn anything once it's been held still a moment
 +    #[test]
 +    fn drift_reads_as_still() {
-+        assert_eq!(turn([0.1, -0.15, 0.05], Some([0.0, -1.0, 0.0])), [0.0, 0.0]);
++        let mut feel = Feel::default();
++        let mut out = [1.0; 2];
++        for _ in 0..2000 {
++            out = feel.step(turn([0.1, -0.15, 0.05], Some([0.0, -1.0, 0.0])), 0.005);
++        }
++        assert!(out[0].abs() < 0.01 && out[1].abs() < 0.01, "{out:?}");
++    }
++}
+diff --git a/crates/zakuro/src/gyro_feel.rs b/crates/zakuro/src/gyro_feel.rs
+new file mode 100644
+index 0000000..11eab9a
+--- /dev/null
++++ b/crates/zakuro/src/gyro_feel.rs
+@@ -0,0 +1,116 @@
++//! how a gyroscope's turning feels to aim with, the same for every gyroscope read (the handheld's own, a controller's):
++//! its drift is learnt while it's held still and taken off, the slowest turns ease in instead of being cut off at a
++//! step, and only small shaky turns are smoothed, so a quick flick comes thru w/ no lag
++
++/// steadier than this, in degrees a second, for LEARN_AFTER and the reading's the sensor's own drift
++const LEARN_BELOW: f64 = 1.0;
++/// how long it has to be that steady, in seconds, so slow aiming isn't taken for drift
++const LEARN_AFTER: f64 = 0.5;
++/// how much of the way to a steady reading the drift moves a second
++const LEARN_RATE: f64 = 0.5;
++/// turns slower than this, in degrees a second, ease in from nothing: what's left of the drift and a hand's tremor
++/// don't creep the view, and there's no step where turning starts
++const EASE: f64 = 0.6;
++/// turns slower than this are smoothed all the way, faster than SMOOTH_NONE not at all, in between some
++const SMOOTH_ALL: f64 = 3.0;
++const SMOOTH_NONE: f64 = 8.0;
++/// how many readings the smoothing averages, about 40 ms of the handheld's
++const SMOOTH_SAMPLES: usize = 8;
++
++#[derive(Debug, Clone, Default)]
++pub struct Feel {
++    /// the drift learnt, right and up in degrees a second
++    drift: [f64; 2],
++    /// how long the readings have been steady, in seconds
++    steady_for: f64,
++    /// the latest readings w/ the drift off, for the smoothing, and where the next one goes
++    recent: [[f64; 2]; SMOOTH_SAMPLES],
++    next: usize,
++}
++
++fn size([x, y]: [f64; 2]) -> f64 {
++    (x * x + y * y).sqrt()
++}
++
++impl Feel {
++    /// a reading, right and up in degrees a second, dt seconds after the last one, as it's aimed with
++    pub fn step(&mut self, rate: [f64; 2], dt: f64) -> [f64; 2] {
++        let off = [rate[0] - self.drift[0], rate[1] - self.drift[1]];
++        if size(off) < LEARN_BELOW {
++            self.steady_for += dt;
++        } else {
++            self.steady_for = 0.0;
++        }
++        if self.steady_for > LEARN_AFTER {
++            let k = (LEARN_RATE * dt).min(1.0);
++            self.drift = [self.drift[0] + off[0] * k, self.drift[1] + off[1] * k];
++        }
++        let turn = [rate[0] - self.drift[0], rate[1] - self.drift[1]];
++        let speed = size(turn);
++        let turn = if speed < EASE { turn.map(|v| v * speed / EASE) } else { turn };
++        self.recent[self.next] = turn;
++        self.next = (self.next + 1) % SMOOTH_SAMPLES;
++        let smooth = self.recent.iter().fold([0.0; 2], |sum, r| [sum[0] + r[0], sum[1] + r[1]]).map(|v| v / SMOOTH_SAMPLES as f64);
++        let direct = ((size(turn) - SMOOTH_ALL) / (SMOOTH_NONE - SMOOTH_ALL)).clamp(0.0, 1.0);
++        [0, 1].map(|i| turn[i] * direct + smooth[i] * (1.0 - direct))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const DT: f64 = 0.005;
++
++    fn run(feel: &mut Feel, rate: [f64; 2], seconds: f64) -> [f64; 2] {
++        let mut out = [0.0; 2];
++        for _ in 0..(seconds / DT) as usize {
++            out = feel.step(rate, DT);
++        }
++        out
++    }
++
++    /// a sensor drifting half a degree a second, held still, ends up aiming nowhere
++    #[test]
++    fn drift_is_learnt_and_taken_off() {
++        let mut feel = Feel::default();
++        let out = run(&mut feel, [0.5, -0.3], 10.0);
++        assert!(size(out) < 0.01, "{out:?}");
++        // and a real turn on top of it comes thru whole
++        let out = run(&mut feel, [30.5, -0.3], 0.1);
++        assert!((out[0] - 30.0).abs() < 0.3 && out[1].abs() < 0.3, "{out:?}");
++    }
++
++    /// a quick flick isn't smoothed, it's there on the first reading
++    #[test]
++    fn a_flick_has_no_lag() {
++        let mut feel = Feel::default();
++        run(&mut feel, [0.0, 0.0], 1.0);
++        let out = feel.step([120.0, 40.0], DT);
++        assert_eq!(out, [120.0, 40.0]);
++    }
++
++    /// a small shake back and forth is mostly smoothed away
++    #[test]
++    fn small_shakes_are_smoothed() {
++        let mut feel = Feel::default();
++        let mut biggest: f64 = 0.0;
++        for i in 0..400 {
++            let shake = if i % 2 == 0 { 2.0 } else { -2.0 };
++            biggest = biggest.max(size(feel.step([shake, 0.0], DT)));
++        }
++        assert!(biggest < 1.0, "{biggest}");
++    }
++
++    /// slow aiming eases in, w/o a step, and isn't learnt as drift while it's moving
++    #[test]
++    fn slow_turns_ease_in() {
++        let mut feel = Feel::default();
++        let slow = run(&mut feel, [0.3, 0.0], 0.2);
++        let slower = run(&mut Feel::default(), [0.15, 0.0], 0.2);
++        assert!(slow[0] > 0.0 && slower[0] > 0.0 && slower[0] < slow[0], "{slow:?} {slower:?}");
++        let mut feel = Feel::default();
++        let out = run(&mut feel, [5.0, 0.0], 3.0);
++        assert!((out[0] - 5.0).abs() < 0.01, "{out:?}");
 +    }
 +}
 diff --git a/crates/zakuro/src/lib.rs b/crates/zakuro/src/lib.rs
-index 301e984..34cc62c 100644
+index 301e984..4ad02eb 100644
 --- a/crates/zakuro/src/lib.rs
 +++ b/crates/zakuro/src/lib.rs
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,9 @@
  
  mod audio;
  mod camera;
++mod controller_gyro;
 +mod device_gyro;
++mod gyro_feel;
  mod cli;
  mod gamepad;
  mod gui;
-@@ -122,6 +123,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -122,6 +125,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          audio: None,
          mouse_down: false,
          tilting_from: None,
@@ -785,7 +1306,7 @@ index 301e984..34cc62c 100644
          cursor: (0.0, 0.0),
          last_title_update: Instant::now(),
          next_frame: Instant::now(),
-@@ -143,6 +145,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
+@@ -143,6 +147,7 @@ pub fn run_with(linked: Option<Linked>, overlay: Option<Box<dyn GameOverlay>>) {
          dlp_own: None,
          wireless_reboot: None,
          maximized_before_full_screen: false,
@@ -793,7 +1314,7 @@ index 301e984..34cc62c 100644
          resize_after_full_screen: false,
      };
  
-@@ -394,6 +397,8 @@ struct App {
+@@ -394,6 +399,8 @@ struct App {
      settings: Settings,
      /// the settings in force, what the running game has of its own over the general ones, which is all there is w/o a game
      active: Settings,
@@ -802,7 +1323,7 @@ index 301e984..34cc62c 100644
      linked: Option<Linked>,
      /// what the program built on Zakuro shows over the game, and the line it keeps in the corner now
      overlay: Option<Box<dyn GameOverlay>>,
-@@ -467,6 +472,8 @@ struct App {
+@@ -467,6 +474,8 @@ struct App {
      wireless_reboot: Option<[u8; 16]>,
      /// the window was maximized when it went full screen, leaving full screen brings that back
      maximized_before_full_screen: bool,
@@ -811,7 +1332,7 @@ index 301e984..34cc62c 100644
      /// the layout or the scale changed while the window was full screen, which kept its size,
      /// so leaving full screen fits the window to them
      resize_after_full_screen: bool,
-@@ -547,7 +554,7 @@ impl ApplicationHandler for App {
+@@ -547,7 +556,7 @@ impl ApplicationHandler for App {
          match backend {
              Ok((window, mut backend)) => {
                  log::info!("presenting with the {} backend", backend.name());
@@ -820,7 +1341,7 @@ index 301e984..34cc62c 100644
                  backend.set_orientation(self.orientation.screen_orientation());
                  backend.set_top_width(self.active.top_shape.width());
                  backend.set_scaling(self.active.filter.screens(), self.active.integer_scale);
-@@ -701,9 +708,11 @@ impl App {
+@@ -701,9 +710,11 @@ impl App {
          let known = self.library.games.iter().find(|game| game.path == path && game.problem.is_none()).map(|game| game.program_id);
          let program_id = known.or_else(|| Some(zakuro_fs::Title::load(path).ok()?.program_id()));
          self.active = self.settings.for_game(program_id);
@@ -832,7 +1353,7 @@ index 301e984..34cc62c 100644
          }
          self.apply_layout();
          started
-@@ -810,6 +819,7 @@ impl App {
+@@ -810,6 +821,7 @@ impl App {
          self.keyboard.release();
          // what the game had of its own goes w/ it
          self.active = self.settings.clone();
@@ -840,7 +1361,7 @@ index 301e984..34cc62c 100644
          self.apply_layout();
      }
  
-@@ -822,6 +832,7 @@ impl App {
+@@ -822,6 +834,7 @@ impl App {
          }
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -848,7 +1369,7 @@ index 301e984..34cc62c 100644
          self.apply_layout();
      }
  
-@@ -863,6 +874,10 @@ impl App {
+@@ -863,6 +876,10 @@ impl App {
                  KeyCode::F11 => self.toggle_fullscreen(),
                  KeyCode::F5 if self.game.is_some() => self.save_state(),
                  KeyCode::F8 if self.game.is_some() => self.load_state(),
@@ -859,7 +1380,7 @@ index 301e984..34cc62c 100644
                  _ => {}
              }
          }
-@@ -888,6 +903,13 @@ impl App {
+@@ -888,6 +905,13 @@ impl App {
                      *bound = button;
                  }
                  self.apply_settings();
@@ -873,7 +1394,7 @@ index 301e984..34cc62c 100644
              } else if button == gilrs::Button::Mode && self.game.is_some() {
                  self.menus.menu_open = !self.menus.menu_open;
                  self.keyboard.release();
-@@ -895,6 +917,15 @@ impl App {
+@@ -895,6 +919,15 @@ impl App {
          }
      }
  
@@ -889,7 +1410,7 @@ index 301e984..34cc62c 100644
      /// is the pointer busy w/ something other than the game
      fn pointer_taken(&self, consumed: bool) -> bool {
          consumed || self.game.is_none() || self.menus.menu_open || self.gui.as_ref().is_some_and(Gui::wants_pointer)
-@@ -904,7 +935,7 @@ impl App {
+@@ -904,7 +937,7 @@ impl App {
      fn touch(&mut self) {
          let Some(window) = &self.window else { return };
          let size = window.inner_size();
@@ -898,7 +1419,7 @@ index 301e984..34cc62c 100644
          // w/ the top screen alone there's nothing to touch
          let Some(bottom) = bottom else {
              self.keyboard.touch(None);
-@@ -969,6 +1000,7 @@ impl App {
+@@ -969,6 +1002,7 @@ impl App {
      fn apply_settings(&mut self) {
          self.settings.save();
          self.active = self.settings.for_game(self.program_id());
@@ -906,7 +1427,7 @@ index 301e984..34cc62c 100644
          if let Some(game) = &mut self.game {
              if game.system.gpu.interpolates() != self.active.frame_interpolation {
                  let on = game.system.set_interpolation(self.active.frame_interpolation);
-@@ -1036,6 +1068,12 @@ impl App {
+@@ -1036,6 +1070,12 @@ impl App {
          }
      }
  
@@ -919,7 +1440,7 @@ index 301e984..34cc62c 100644
      /// puts the screens' arrangement and the window scale to use, sizing the window to them
      fn apply_layout(&mut self) {
          if let Some(backend) = &mut self.backend {
-@@ -1049,8 +1087,9 @@ impl App {
+@@ -1049,8 +1089,9 @@ impl App {
              self.layout = self.active.layout;
              self.orientation = self.active.orientation;
              self.top_shape = self.active.top_shape;
@@ -930,7 +1451,7 @@ index 301e984..34cc62c 100644
                  backend.set_orientation(self.orientation.screen_orientation());
              }
              // a full screen or maximized window keeps its size, resizing it would take it out of that, full screen fits it on leaving
-@@ -1353,9 +1392,9 @@ impl App {
+@@ -1353,9 +1394,9 @@ impl App {
          // a game waiting on its keyboard waits for the user, not running
          let typing = self.game.as_ref().is_some_and(|game| game.system.keyboard_request().is_some());
          let playing = self.game.is_some() && !self.paused && !self.menus.over_game() && !typing;
@@ -942,7 +1463,7 @@ index 301e984..34cc62c 100644
          let pad = self.focused || !self.options.focus_pad;
          let fast = playing && (self.fast_forward_key || (pad && trigger.is_some_and(|trigger| self.gamepads.holding(trigger))));
          if fast {
-@@ -1424,7 +1463,12 @@ impl App {
+@@ -1424,7 +1465,12 @@ impl App {
              }
              if let Some(window) = &self.window {
                  let title = match &self.game {
@@ -956,7 +1477,7 @@ index 301e984..34cc62c 100644
                      None => "Zakuro".to_owned(),
                  };
                  window.set_title(&title);
-@@ -1444,13 +1488,30 @@ impl App {
+@@ -1444,13 +1490,41 @@ impl App {
      /// runs one frame of the game
      fn emulate(&mut self) {
          let Some(game) = &mut self.game else { return };
@@ -974,22 +1495,33 @@ index 301e984..34cc62c 100644
 +        if self.active.invert_stick_y {
 +            input.c_stick_y = -input.c_stick_y;
 +        }
++        // the left stick's click held pauses the gyroscope, so the player can move their hands back, when no console button's on it
++        let free = |button: gilrs::Button| self.settings.pad.map().iter().all(|&(_, bound)| bound != button);
++        let paused = free(gilrs::Button::LeftThumb) && self.gamepads.holding(gilrs::Button::LeftThumb);
 +        let device_turn = if self.active.device_gyro {
 +            let gyro = self.device_gyro.get_or_insert_with(device_gyro::DeviceGyro::open);
-+            let [right, up] = gyro.take_turn().map(|rate| rate * self.active.device_gyro_sensitivity);
++            let [right, up] = gyro.take_turn(paused).map(|rate| rate * self.active.device_gyro_sensitivity);
 +            let flip = |value: f32, invert: bool| if invert { -value } else { value };
 +            [flip(right, self.active.invert_gyro_x), flip(up, self.active.invert_gyro_y)]
 +        } else {
 +            [0.0; 2]
 +        };
++        // the left stick aims too, turned the other way as the right stick's switches say
++        let left_lean = match self.active.left_stick_aims {
++            true => [
++                if self.active.invert_stick_x { -input.circle_x } else { input.circle_x },
++                if self.active.invert_stick_y { -input.circle_y } else { input.circle_y },
++            ],
++            false => [0.0; 2],
++        };
 +        if let Ok(mut aim) = zakuro_core::services::hid::AIM.lock() {
-+            *aim = zakuro_core::services::hid::Aim { stick_speed: self.active.stick_aim_speed, device_turn };
++            *aim = zakuro_core::services::hid::Aim { stick_speed: self.active.stick_aim_speed, device_turn, left_lean };
 +        }
          if let Some(recorder) = &mut game.recorder {
              recorder.record(input);
          }
 diff --git a/crates/zakuro/src/menus.rs b/crates/zakuro/src/menus.rs
-index d3478f8..84afb77 100644
+index d3478f8..4c46852 100644
 --- a/crates/zakuro/src/menus.rs
 +++ b/crates/zakuro/src/menus.rs
 @@ -730,6 +730,8 @@ impl Menus {
@@ -1001,15 +1533,17 @@ index d3478f8..84afb77 100644
                  stereo_3d(ui, &mut settings.stereo);
                  let stereo = settings.stereo != Stereo3d::Off;
                  ui.add_enabled_ui(stereo, |ui| depth_3d(ui, &mut settings.depth_3d));
-@@ -823,6 +825,23 @@ impl Menus {
+@@ -823,6 +825,25 @@ impl Menus {
                  }
                  ui.label(RichText::new("Drag with the right mouse button to tilt the console, for games that use the motion sensors.").weak());
  
 +                ui.separator();
 +                ui.heading("Aiming");
 +                ui.label(RichText::new("For games that aim by turning the console, like Face Raiders. F7 flips which way the turns go.").weak());
-+                ui.add(egui::Slider::new(&mut settings.stick_aim_speed, 60.0..=720.0).text("Right stick turn speed (degrees a second)"));
-+                ui.checkbox(&mut settings.device_gyro, "Aim by turning the handheld itself (its gyroscope)");
++                ui.add(egui::Slider::new(&mut settings.stick_aim_speed, 60.0..=720.0).text("Stick turn speed (degrees a second)"));
++                ui.checkbox(&mut settings.left_stick_aims, "The left stick aims too");
++                ui.checkbox(&mut settings.device_gyro, "Aim with a gyroscope: the handheld's own, or a PS4 / PS5 controller's");
++                ui.label(RichText::new("Hold the left stick's click to pause the gyroscope while you move your hands back.").weak());
 +                ui.add_enabled(
 +                    settings.device_gyro,
 +                    egui::Slider::new(&mut settings.device_gyro_sensitivity, 0.5..=8.0).text("Gyroscope sensitivity"),
@@ -1026,15 +1560,17 @@ index d3478f8..84afb77 100644
                  ui.heading("Controller");
                  egui::Grid::new("controller").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
 diff --git a/crates/zakuro/src/settings.rs b/crates/zakuro/src/settings.rs
-index 5f8d429..41df4d1 100644
+index 5f8d429..18b13b6 100644
 --- a/crates/zakuro/src/settings.rs
 +++ b/crates/zakuro/src/settings.rs
-@@ -583,6 +583,20 @@ pub struct Settings {
+@@ -583,6 +583,22 @@ pub struct Settings {
      /// what the console's mic hears
      #[serde(deserialize_with = "or_default")]
      pub microphone: MicrophoneSource,
 +    /// how fast the right stick turns the console at full lean, in degrees a second, for games that aim by turning it
 +    pub stick_aim_speed: f32,
++    /// the left stick aims like the right one, for one-stick controllers and left-handed players
++    pub left_stick_aims: bool,
 +    /// the computer's own gyroscope turns the console too, a handheld PC's like the ROG Ally's
 +    pub device_gyro: bool,
 +    /// how much the console turns for each degree the computer does
@@ -1050,11 +1586,12 @@ index 5f8d429..41df4d1 100644
      /// the name the player goes by in rooms, the console's own too
      pub nickname: String,
      /// the number that tells this console apart over local wireless, made once
-@@ -625,6 +639,14 @@ impl Default for Settings {
+@@ -625,6 +641,15 @@ impl Default for Settings {
              camera: CameraSource::Webcam,
              camera_picture: None,
              microphone: MicrophoneSource::Nothing,
 +            stick_aim_speed: zakuro_core::services::hid::DEFAULT_STICK_SPEED,
++            left_stick_aims: true,
 +            device_gyro: true,
 +            device_gyro_sensitivity: 3.0,
 +            invert_stick_x: false,

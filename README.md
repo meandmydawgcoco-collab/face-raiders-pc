@@ -19,9 +19,18 @@ recompilation. Built and tested on a ROG Xbox Ally X.
   [fearkov/zakuro](https://github.com/fearkov/zakuro).
 - **Real 16:9 widescreen.** The game draws a wider scene instead of a stretched one.
   Menus and the HUD keep their shape.
-- **Aiming with the right stick** in place of turning the console.
+- **Aiming with either stick** in place of turning the console. The left stick aims
+  too, handy for one-handed play; you can turn that off.
 - **Aiming by moving the handheld itself** on PCs with a built-in gyroscope (like the
   ROG Ally X), using Windows' own motion sensors.
+- **PS4 and PS5 controller gyro:** plug in or pair a DualShock 4 or DualSense and aim
+  by moving the controller.
+- **Smoother gyro:** slow drift is learnt and taken off while you hold still, small
+  shakes are smoothed out, and quick flicks still turn with no lag.
+- **Gyro pause:** hold the left stick click to stop the gyro while you move your hands
+  or the controller back to the middle, like lifting a mouse.
+- **Button icons in the game's text:** "Press Ⓐ", "Ⓑ Back" and the HOME icon show
+  properly, instead of a "?".
 - **Bottom screen picture-in-picture:** click the right stick to show the touch screen
   small in the lower right corner, and click again to hide it.
 - **Upscaling:** draws the 3D at up to 8x the 3DS's resolution. The setup script
@@ -77,15 +86,17 @@ To build everything yourself instead, follow the quick start below.
 
 | Input | Does |
 |---|---|
-| Right stick | Aim (look around) |
+| Right stick or left stick | Aim (look around) |
 | Moving the handheld | Aim, on PCs with a gyroscope |
+| Moving a PS4 / PS5 controller | Aim, with its gyro |
+| Hold left stick click | Pause the gyro, to move your hands back to the middle |
 | Right stick click | Show or hide the bottom screen in the corner |
 | Touch screen or mouse | The 3DS touch screen (in the corner picture, or with F10) |
 | F7 | Flip the aiming directions (shown in the window title) |
 | F9 / F10 | Change the screen layout / swap to the bottom screen |
 | F11 | Full screen |
 
-Aiming speed, gyro sensitivity and the invert switches are under
+Aiming speed, gyro sensitivity, the left stick switch and the invert switches are under
 **Settings → Controls → Aiming**. Resolution and widescreen are under **Settings → Graphics**.
 
 ## What's in here
@@ -109,7 +120,9 @@ Built against Zakuro **v0.2.33**:
 - **Saves:** the old `CreateSystemSaveData` call, and the DSi photo and sound archives
   Face Raiders opens.
 - **Motion:** a gyroscope and accelerometer laid out like a real 3DS, with sensible
-  calibration. Right stick aiming, and a Windows gyroscope reader for handhelds.
+  calibration. Aiming with either stick, a Windows gyroscope reader for handhelds and
+  a PS4 / PS5 controller gyro reader, with drift removal, smoothing and a pause button.
+- **Button icons:** the console font's button and HOME icons, drawn for the stand-in font.
 - **Widescreen:** on the top screen, a 3D projection is told apart from a flat 2D one
   and widened to match a wider top screen.
 - **Bottom screen picture-in-picture** on the right stick's click.
